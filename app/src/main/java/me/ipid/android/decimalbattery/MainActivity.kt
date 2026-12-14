@@ -2,83 +2,90 @@ package me.ipid.android.decimalbattery
 
 import android.os.Bundle
 import android.os.Handler
-import android.util.Log
-import androidx.appcompat.app.AlertDialog
+import android.os.Looper
+import android.view.ViewGroup
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import kotlinx.android.synthetic.main.activity_main.*
-
-private const val TAG = "MainActivity"
-
-/**
- * 更新电量的间隔时间（ms）。
- */
-const val UPDATE_INTERVAL: Long = 500
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    // 缓存的全局 handler，用于定时更新电量
-    val handler = Handler()
+    private lateinit var batteryInfo: BatteryInfo
+    private var tvDecimalPercentage: TextView? = null
+    private var tvBatteryDetails: TextView? = null
 
-    // 全局唯一 Runnable，用于更新电量
-    val updater = this.BatteryUpdater()
+    private val handler = Handler(Looper.getMainLooper())
+    private val intervaloMs = 2000L
 
-    /**
-     * 更新电量值，并在指定时间过后再次递归更新。
-     */
-    inner class BatteryUpdater : Runnable {
+    private val actualizarRunnable = object : Runnable {
         override fun run() {
-            // 尝试懒初始化，如果不成功就弹框
-            val initSucceed = BatteryInfo.init(this@MainActivity)
-            if (!initSucceed) {
-                mustExitDialog()
-                return
-            }
-
-            // 更新电量文本
-            val batteryStr = String.format(
-                "%.2f%%",
-                BatteryInfo.getBattery(
-                    this@MainActivity,
-                    2 * UPDATE_INTERVAL
-                ) * 100.0
-            )
-            text_battery.text = batteryStr
-
-            // postDelayed 只执行一次，因此需要递归调用
-            handler.postDelayed(this, UPDATE_INTERVAL)
+            renderizarEstado()
+            handler.postDelayed(this, intervaloMs)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        batteryInfo = BatteryInfo(
+            context = this,
+            capacidadDisenoMah = 5000,
+            saludInicialPorcentaje = 100.0,
+            alphaSuavizado = 0.25
+        )
+
+        conectarVistas()
     }
 
-    override fun onStart() {
-        super.onStart()
-
-        // 在 resume 时立刻更新电量
-        Log.d(TAG, "onStart: 回到前台，开始更新电量")
-        updater.run()
+    override fun onResume() {
+        super.onResume()
+        handler.post(actualizarRunnable)
     }
 
-    override fun onStop() {
-        super.onStop()
-
-        // 在切换到后台后停止更新电量
-        Log.d(TAG, "onStop: 切入后台，删除电量更新 updater")
-        handler.removeCallbacks(updater)
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(actualizarRunnable)
     }
 
-    private fun mustExitDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(resources.getString(R.string.app_name))
-            .setMessage(resources.getString(R.string.dialog_unsupported))
-            .setPositiveButton(resources.getString(R.string.dialog_button_ok)) { _, _ -> this.finish() }
-            .setOnCancelListener { this.finish() }
-            .setOnDismissListener { this.finish() }
-            .show()
+    private fun conectarVistas() {
+        val decimalView = findViewById<TextView?>(R.id.tvDecimalPercentage)
+        val detailsView = findViewById<TextView?>(R.id.tvBatteryDetails)
+
+        if (decimalView != null && detailsView != null) {
+            tvDecimalPercentage = decimalView
+            tvBatteryDetails = detailsView
+            return
+        }
+
+        val root = findViewById<ViewGroup?>(android.R.id.content)?.getChildAt(0) as? ViewGroup
+        if (root != null) {
+            val fallbackBig = TextView(this).apply { textSize = 36f }
+            val fallbackSub = TextView(this).apply { textSize = 14f }
+            root.addView(fallbackBig)
+            root.addView(fallbackSub)
+            tvDecimalPercentage = fallbackBig
+            tvBatteryDetails = fallbackSub
+        }
     }
 
+    private fun renderizarEstado() {
+        val estado = SystemState(
+            porcentajeDecimal = batteryInfo.formatearPorcentaje(decimales = 2),
+            nivelEntero = batteryInfo.obtenerNivelEntero(),
+            vidaUtilRestante = batteryInfo.formatearSalud(decimales = 1),
+            cargaRestanteMah = batteryInfo.obtenerCargaRestanteUah() / 1000.0,
+            capacidadRealMah = batteryInfo.capacidadRealUah() / 1000.0
+        )
 
+        tvDecimalPercentage?.text = estado.porcentajeDecimal
+        tvBatteryDetails?.text = String.format(
+            Locale.US,
+            "Entero: %d%% | Vida útil: %s\nCarga: %.1f mAh / Cap. real: %.1f mAh",
+            estado.nivelEntero,
+            estado.vidaUtilRestante,
+            estado.cargaRestanteMah,
+            estado.capacidadRealMah
+        )
+    }
 }
